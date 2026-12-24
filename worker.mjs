@@ -98,7 +98,8 @@ export class Syncora extends DurableObject {
     const port = await this.ready(deployment.origin);
     const response = await port.fetch("http://container/health", { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error("Syncora sağlık kontrolü başarısız.");
-    const { activeBots } = await response.json();
-    if (activeBots > 0) await this.ctx.storage.setAlarm(Date.now() + 3 * minute);
+    const { activeBots, voicePending, uptime } = await response.json();
+    // On cold starts the health port can be available before Discord is ready.
+    if (activeBots > 0 || voicePending || uptime < 90) await this.ctx.storage.setAlarm(Date.now() + 3 * minute);
   }
 }
