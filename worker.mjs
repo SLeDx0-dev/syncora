@@ -2,6 +2,9 @@ import { DurableObject } from "cloudflare:workers";
 
 const portNumber = 3000;
 const minute = 60_000;
+const site = "https://app.syncora.workers.dev";
+const legacy = "https://syncora.syncora.workers.dev";
+const discordCallback = "/api/auth/discord/callback";
 const required = [
   "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_DATABASE_ID", "CLOUDFLARE_D1_TOKEN",
   "JWT_SECRET", "ENCRYPTION_KEY",
@@ -14,11 +17,21 @@ const optional = [
 export default {
   fetch(request, env) {
     const url = new URL(request.url);
-    if (url.protocol !== "https:") {
-      url.protocol = "https:";
-      return Response.redirect(url, 308);
+    url.protocol = "https:";
+    if (url.origin !== site && url.origin !== legacy) return new Response("Geçersiz adres", { status: 403 });
+    // Older WebView2 clients only allow their saved host. Already paired Python
+    // helpers reject HTTP redirects, so keep their POST endpoints available.
+    const oldDesktop = url.origin === legacy && request.headers.get("user-agent")?.includes("SyncoraDesktop/0.1");
+    const helper = request.method === "POST" && /^\/api\/bots\/[\w-]+\/local\/(pair|report)$/.test(url.pathname);
+    if (url.origin === legacy && !oldDesktop && !helper) {
+      url.hostname = new URL(site).hostname;
+      // The registered Discord return URI is still on the old host. Only the
+      // canonical site can validate its host-only state and session cookies.
+      return new Response(null, { status: 307, headers: {
+        "Location": url.href, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+      } });
     }
-    if (!url.hostname.endsWith(".workers.dev")) return new Response("Geçersiz adres", { status: 403 });
+    if (!request.url.startsWith("https:")) return Response.redirect(url, 308);
     if (required.some(key => !env[key])) return new Response("Kurulum eksik.", { status: 503 });
     // One manager owns all Discord sessions, including requests from other regions.
     return env.APP.getByName("syncora").fetch(request);
@@ -41,9 +54,10 @@ export class Syncora extends DurableObject {
     }
     if (!container.running) {
       const env = {
-        WEB_ORIGIN: origin, TRUST_PROXY: "1",
+        WEB_ORIGIN: origin + "," + legacy, TRUST_PROXY: "1",
         GOOGLE_CALLBACK_URL: origin + "/api/auth/google/callback",
-        DISCORD_CALLBACK_URL: origin + "/api/auth/discord/callback",
+        DISCORD_CALLBACK_URL: origin + discordCallback,
+        DISCORD_REGISTERED_REDIRECT_URI: legacy + discordCallback,
       };
       for (const key of [...required, ...optional]) {
         if (this.env[key]) env[key] = this.env[key];
@@ -75,11 +89,11 @@ export class Syncora extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
-    const port = await this.ready(url.origin);
+    const port = await this.ready(site);
     if (await this.ctx.storage.getAlarm() === null) {
       await this.ctx.storage.setAlarm(Date.now() + 3 * minute);
     }
-    const originHost = url.host;
+    const originHost = new URL(site).host;
     url.protocol = "http:";
     url.host = "container";
     const forwarded = new Request(url, request);
@@ -95,7 +109,7 @@ export class Syncora extends DurableObject {
     // No browser is needed for an active bot. Stop polling when the panel is idle.
     const deployment = await this.ctx.storage.get("deployment");
     if (!deployment) return;
-    const port = await this.ready(deployment.origin);
+    const port = await this.ready(site);
     const response = await port.fetch("http://container/health", { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error("Syncora sağlık kontrolü başarısız.");
     const { activeBots, voicePending, uptime } = await response.json();
