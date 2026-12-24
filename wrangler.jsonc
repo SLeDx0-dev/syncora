@@ -3,6 +3,7 @@
   "main": "worker.mjs",
   "compatibility_date": "2026-12-17",
   "workers_dev": true,
+  "keep_vars": true,
   "preview_urls": false,
   "version_metadata": { "binding": "VERSION" },
   "containers": [{
