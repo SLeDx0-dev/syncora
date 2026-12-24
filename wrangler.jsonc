@@ -1,0 +1,17 @@
+{
+  "name": "syncora",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  "preview_urls": false,
+  "version_metadata": { "binding": "VERSION" },
+  "containers": [{
+    "class_name": "Syncora",
+    "scheduling_policy": "durable_object",
+    "images": { "base": { "dockerfile": "./Dockerfile" } }
+  }],
+  "durable_objects": {
+    "bindings": [{ "name": "APP", "class_name": "Syncora" }]
+  },
+  "exports": { "Syncora": { "type": "durable-object", "storage": "sqlite" } }
+}

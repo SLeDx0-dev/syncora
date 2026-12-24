@@ -1,0 +1,104 @@
+import { DurableObject } from "cloudflare:workers";
+
+const portNumber = 3000;
+const minute = 60_000;
+const required = [
+  "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_DATABASE_ID", "CLOUDFLARE_D1_TOKEN",
+  "JWT_SECRET", "ENCRYPTION_KEY",
+];
+const optional = [
+  "INITIAL_ADMIN_EMAIL", "INITIAL_ADMIN_PASSWORD", "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET", "DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET",
+];
+
+export default {
+  fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.protocol !== "https:") {
+      url.protocol = "https:";
+      return Response.redirect(url, 308);
+    }
+    if (!url.hostname.endsWith(".workers.dev")) return new Response("Geçersiz adres", { status: 403 });
+    if (required.some(key => !env[key])) return new Response("Kurulum eksik.", { status: 503 });
+    // One manager owns all Discord sessions, including requests from other regions.
+    return env.APP.getByName("syncora").fetch(request);
+  },
+};
+
+export class Syncora extends DurableObject {
+  async ready(origin) {
+    this.starting ??= this.start(origin).finally(() => { this.starting = undefined; });
+    return this.starting;
+  }
+
+  async start(origin) {
+    const container = this.ctx.container;
+    const storage = this.ctx.storage;
+    const version = this.env.VERSION.id;
+    const previous = await storage.get("deployment");
+    if (container.running && (previous?.version !== version || previous?.origin !== origin)) {
+      await container.destroy();
+    }
+    if (!container.running) {
+      const env = {
+        WEB_ORIGIN: origin, TRUST_PROXY: "1",
+        GOOGLE_CALLBACK_URL: origin + "/api/auth/google/callback",
+        DISCORD_CALLBACK_URL: origin + "/api/auth/discord/callback",
+      };
+      for (const key of [...required, ...optional]) {
+        if (this.env[key]) env[key] = this.env[key];
+      }
+      await storage.put("deployment", { version, origin });
+      container.start({
+        image: container.images.base,
+        instance: { vcpu: 0.25, memoryMib: 512, diskMb: 2000 },
+        enableInternet: true, env,
+      });
+      this.readyPort = undefined;
+    }
+    await container.setInactivityTimeout(10 * minute);
+    if (this.readyPort) return this.readyPort;
+    const port = container.getTcpPort(portNumber);
+    const deadline = Date.now() + 95_000;
+    while (container.running && Date.now() < deadline) {
+      try {
+        const response = await port.fetch("http://container/health", { signal: AbortSignal.timeout(2000) });
+        if (response.ok && (await response.json()).service === "syncora") {
+          this.readyPort = port;
+          return port;
+        }
+      } catch { /* Startup can include D1 initialization. Only retry the probe. */ }
+      await scheduler.wait(500);
+    }
+    throw new Error("Syncora başlatılamadı. Container günlüklerini kontrol edin.");
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const port = await this.ready(url.origin);
+    if (await this.ctx.storage.getAlarm() === null) {
+      await this.ctx.storage.setAlarm(Date.now() + 3 * minute);
+    }
+    const originHost = url.host;
+    url.protocol = "http:";
+    url.host = "container";
+    const forwarded = new Request(url, request);
+    forwarded.headers.delete("host");
+    forwarded.headers.delete("forwarded");
+    forwarded.headers.set("x-forwarded-for", request.headers.get("cf-connecting-ip") || "127.0.0.1");
+    forwarded.headers.set("x-forwarded-proto", "https");
+    forwarded.headers.set("x-forwarded-host", originHost);
+    return port.fetch(forwarded);
+  }
+
+  async alarm() {
+    // No browser is needed for an active bot. Stop polling when the panel is idle.
+    const deployment = await this.ctx.storage.get("deployment");
+    if (!deployment) return;
+    const port = await this.ready(deployment.origin);
+    const response = await port.fetch("http://container/health", { signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error("Syncora sağlık kontrolü başarısız.");
+    const { activeBots } = await response.json();
+    if (activeBots > 0) await this.ctx.storage.setAlarm(Date.now() + 3 * minute);
+  }
+}
