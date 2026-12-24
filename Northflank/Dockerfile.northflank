@@ -1,0 +1,16 @@
+FROM node:26-trixie-slim AS build
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates python3 make g++ && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+ADD syncora.tar.gz /app/
+ENV NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_API_URL=/ SYNCORA_PROXY=1
+RUN npm ci --include=dev --no-fund --no-audit && npm run build && npm prune --omit=dev --ignore-scripts --no-fund --no-audit
+
+FROM node:26-trixie-slim
+WORKDIR /app
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_API_URL=/ SYNCORA_PROXY=1 DATABASE_URL=d1:
+COPY --from=build --chown=node:node /app/node_modules ./node_modules
+COPY --from=build --chown=node:node /app/apps ./apps
+COPY --from=build /app/deploy/northflank.mjs ./deploy/
+USER node
+EXPOSE 3000
+CMD ["node","deploy/northflank.mjs"]
