@@ -11,7 +11,7 @@ const required = [
 ];
 const optional = [
   "INITIAL_ADMIN_EMAIL", "INITIAL_ADMIN_PASSWORD", "GOOGLE_CLIENT_ID",
-  "GOOGLE_CLIENT_SECRET", "DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET",
+  "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET",
 ];
 
 export default {
@@ -55,6 +55,7 @@ export class Syncora extends DurableObject {
     if (!container.running) {
       const env = {
         WEB_ORIGIN: origin + "," + legacy, TRUST_PROXY: "1",
+        GITHUB_CALLBACK_URL: origin + "/api/auth/github/callback",
         GOOGLE_CALLBACK_URL: origin + "/api/auth/google/callback",
         DISCORD_CALLBACK_URL: origin + discordCallback,
         DISCORD_REGISTERED_REDIRECT_URI: legacy + discordCallback,
