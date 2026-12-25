@@ -68,6 +68,11 @@ export class Syncora extends DurableObject {
         instance: { vcpu: 0.25, memoryMib: 512, diskMb: 2000 },
         enableInternet: true, env,
       });
+      // start() validates options before the platform allocates the instance.
+      // Record asynchronous failures without logging request data or settings.
+      this.ctx.waitUntil(container.monitor().catch(error => {
+        console.error("Syncora container failed", error?.name, error?.code);
+      }));
       this.readyPort = undefined;
     }
     await container.setInactivityTimeout(10 * minute);
