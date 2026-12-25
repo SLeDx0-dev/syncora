@@ -25,8 +25,6 @@ export default {
     const helper = request.method === "POST" && /^\/api\/bots\/[\w-]+\/local\/(pair|report)$/.test(url.pathname);
     if (url.origin === legacy && !oldDesktop && !helper) {
       url.hostname = new URL(site).hostname;
-      // The registered Discord return URI is still on the old host. Only the
-      // canonical site can validate its host-only state and session cookies.
       return new Response(null, { status: 307, headers: {
         "Location": url.href, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
       } });
@@ -58,7 +56,6 @@ export class Syncora extends DurableObject {
         GITHUB_CALLBACK_URL: origin + "/api/auth/github/callback",
         GOOGLE_CALLBACK_URL: origin + "/api/auth/google/callback",
         DISCORD_CALLBACK_URL: origin + discordCallback,
-        DISCORD_REGISTERED_REDIRECT_URI: legacy + discordCallback,
       };
       for (const key of [...required, ...optional]) {
         if (this.env[key]) env[key] = this.env[key];
