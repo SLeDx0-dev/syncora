@@ -1,6 +1,7 @@
 {
   "name": "syncora",
   "main": "worker.mjs",
+  "build": { "command": "node select-worker.mjs --check-backend" },
   "compatibility_date": "2026-12-17",
   "workers_dev": true,
   "keep_vars": true,

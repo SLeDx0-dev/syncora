@@ -4,5 +4,7 @@
   "compatibility_date": "2026-12-17",
   "workers_dev": true,
   "preview_urls": false,
+  "keep_vars": true,
+  "exports": { "Syncora": { "type": "durable-object", "storage": "sqlite" } },
   "services": [{ "binding": "SYNCORA", "service": "syncora" }]
 }
