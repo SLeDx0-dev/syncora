@@ -3,6 +3,10 @@ import { DurableObject } from "cloudflare:workers";
 const portNumber = 3000;
 const minute = 60_000;
 const site = "https://app.syncora.workers.dev";
+function canonical(env){
+  const custom=env.PUBLIC_ORIGIN?.trim().replace(/\/$/,"");
+  return custom&&/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(custom)?new URL(custom).origin:site;
+}
 const legacy = "https://syncora.syncora.workers.dev";
 const discordCallback = "/api/auth/discord/callback";
 const required = [
@@ -10,6 +14,9 @@ const required = [
   "JWT_SECRET", "ENCRYPTION_KEY",
 ];
 const optional = [
+  "TWITCH_CLIENT_ID", "TWITCH_CLIENT_SECRET", "YOUTUBE_API_KEY", "RESEND_API_KEY", "REPORT_FROM",
+  "STRIPE_SECRET_KEY","STRIPE_WEBHOOK_SECRET","STRIPE_PLUS_MONTH","STRIPE_PLUS_YEAR","STRIPE_PRO_MONTH","STRIPE_PRO_YEAR",
+  "OPENAI_API_KEY", "OPENAI_MODEL", "TRUST_CF_COUNTRY",
   "INITIAL_ADMIN_EMAIL", "INITIAL_ADMIN_PASSWORD", "GOOGLE_CLIENT_ID",
   "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET",
 ];
@@ -18,13 +25,14 @@ export default {
   fetch(request, env) {
     const url = new URL(request.url);
     url.protocol = "https:";
-    if (url.origin !== site && url.origin !== legacy) return new Response("Geçersiz adres", { status: 403 });
+    const primary=canonical(env);
+    if (url.origin !== primary && url.origin !== site && url.origin !== legacy) return new Response("Geçersiz adres", { status: 403 });
     // Older WebView2 clients only allow their saved host. Already paired Python
     // helpers reject HTTP redirects, so keep their POST endpoints available.
     const oldDesktop = url.origin === legacy && request.headers.get("user-agent")?.includes("SyncoraDesktop/0.1");
     const helper = request.method === "POST" && /^\/api\/bots\/[\w-]+\/local\/(pair|report)$/.test(url.pathname);
-    if (url.origin === legacy && !oldDesktop && !helper) {
-      url.hostname = new URL(site).hostname;
+    if (url.origin !== primary && !oldDesktop && !helper && !url.pathname.startsWith("/api/") && !request.headers.get("user-agent")?.includes("SyncoraDesktop/")) {
+      url.hostname = new URL(primary).hostname;
       return new Response(null, { status: 307, headers: {
         "Location": url.href, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
       } });
@@ -52,7 +60,7 @@ export class Syncora extends DurableObject {
     }
     if (!container.running) {
       const env = {
-        WEB_ORIGIN: origin + "," + legacy, TRUST_PROXY: "1",
+        WEB_ORIGIN: [...new Set([origin,site,legacy])].join(","), TRUST_PROXY: "1",
         GITHUB_CALLBACK_URL: origin + "/api/auth/github/callback",
         GOOGLE_CALLBACK_URL: origin + "/api/auth/google/callback",
         DISCORD_CALLBACK_URL: origin + discordCallback,
@@ -92,11 +100,11 @@ export class Syncora extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
-    const port = await this.ready(site);
+    const port = await this.ready(canonical(this.env));
     if (await this.ctx.storage.getAlarm() === null) {
       await this.ctx.storage.setAlarm(Date.now() + 3 * minute);
     }
-    const originHost = new URL(site).host;
+    const originHost = new URL(canonical(this.env)).host;
     url.protocol = "http:";
     url.host = "container";
     const forwarded = new Request(url, request);
@@ -112,11 +120,11 @@ export class Syncora extends DurableObject {
     // No browser is needed for an active bot. Stop polling when the panel is idle.
     const deployment = await this.ctx.storage.get("deployment");
     if (!deployment) return;
-    const port = await this.ready(site);
+    const port = await this.ready(canonical(this.env));
     const response = await port.fetch("http://container/health", { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error("Syncora sağlık kontrolü başarısız.");
-    const { activeBots, voicePending, uptime } = await response.json();
+    const { activeBots, voicePending, scheduled, uptime } = await response.json();
     // On cold starts the health port can be available before Discord is ready.
-    if (activeBots > 0 || voicePending || uptime < 90) await this.ctx.storage.setAlarm(Date.now() + 3 * minute);
+    if (activeBots > 0 || voicePending || scheduled || uptime < 90) await this.ctx.storage.setAlarm(Date.now() + 3 * minute);
   }
 }
