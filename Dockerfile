@@ -1,7 +1,8 @@
 FROM node:26-trixie-slim AS desktop
 WORKDIR /desktop
 COPY windows.part1 windows.part2 windows.part3 windows.sha256 ./
-RUN cat windows.part1 windows.part2 windows.part3 > Syncora.exe && sha256sum -c windows.sha256
+RUN cat windows.part1 windows.part2 windows.part3 > Syncora.exe && sha256sum -c windows.sha256 \
+    && touch -d @0 windows.part1 windows.part2 windows.part3 windows.sha256
 
 FROM node:26-trixie-slim AS source
 WORKDIR /app
@@ -33,7 +34,13 @@ COPY --from=api /app/deploy/cloudflare.mjs ./deploy/
 COPY --from=build /app/apps/api/dist ./apps/api/dist
 COPY --from=build --chown=node:node /app/apps/web/.next/standalone/ ./
 COPY --from=build /app/apps/web/.next/static ./apps/web/.next/static
-COPY --from=build /app/apps/web/public ./apps/web/public
+# Keep the installer out of the web assets layer. Each upload is at most
+# 17 MiB and unchanged parts can be reused across releases.
+COPY --from=desktop /desktop/windows.part1 /desktop/
+COPY --from=desktop /desktop/windows.part2 /desktop/
+COPY --from=desktop /desktop/windows.part3 /desktop/windows.sha256 /desktop/
+COPY --from=source /app/apps/web/public ./apps/web/public
+RUN chown node:node apps/web/public/downloads
 USER node
 EXPOSE 3000
-CMD ["node","deploy/cloudflare.mjs"]
+CMD ["sh","-ec","cd /app/apps/web/public/downloads && cat /desktop/windows.part1 /desktop/windows.part2 /desktop/windows.part3 > Syncora.exe && sha256sum -c /desktop/windows.sha256 && cd /app && exec node deploy/cloudflare.mjs"]
